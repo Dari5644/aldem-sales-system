@@ -188,7 +188,7 @@ function App() {
         <div className="container mx-auto px-4 py-8">
           <div className="text-center mb-12">
             <h1 className="text-5xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent mb-4">
-              موقع الأكواد البرمجية
+              dari-code.com
             </h1>
             <p className="text-xl text-gray-600">مكتبة أكواد برمجية شاملة لجميع اللغات</p>
           </div>
