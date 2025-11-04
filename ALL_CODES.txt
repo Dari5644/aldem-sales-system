@@ -1,0 +1,1293 @@
+================================================================================
+                    موقع الأكواد البرمجية - جميع الملفات
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+ملف: backend/server.py
+────────────────────────────────────────────────────────────────────────────────
+
+from fastapi import FastAPI, APIRouter, HTTPException, Depends
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import logging
+from pathlib import Path
+from pydantic import BaseModel, Field, ConfigDict
+from typing import List, Optional
+import uuid
+from datetime import datetime, timezone
+from passlib.context import CryptContext
+import jwt
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+# MongoDB connection
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ['DB_NAME']]
+
+# Password hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# JWT settings
+SECRET_KEY = os.environ.get('SECRET_KEY', 'your-secret-key-change-this-in-production')
+ALGORITHM = "HS256"
+
+# Security
+security = HTTPBearer()
+
+# Create the main app
+app = FastAPI()
+api_router = APIRouter(prefix="/api")
+
+# Models
+class UserRegister(BaseModel):
+    email: str
+    password: str
+    name: str
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
+class User(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    email: str
+    name: str
+    is_owner: bool = False
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class Message(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    sender_id: str
+    sender_name: str
+    message: str
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class Ticket(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: str
+    user_name: str
+    user_email: str
+    subject: str
+    messages: List[Message] = []
+    status: str = "open"  # open, closed
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class TicketCreate(BaseModel):
+    subject: str
+    message: str
+
+class MessageCreate(BaseModel):
+    message: str
+
+class Code(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: str
+    code: str
+    language: str  # Python, JavaScript, HTML, CSS, Java, SQL
+    added_by: str  # user_id
+    added_by_name: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class CodeCreate(BaseModel):
+    name: str
+    description: str
+    code: str
+    language: str
+
+# Helper functions
+def verify_password(plain_password, hashed_password):
+    return pwd_context.verify(plain_password, hashed_password)
+
+def get_password_hash(password):
+    return pwd_context.hash(password)
+
+def create_access_token(data: dict):
+    to_encode = data.copy()
+    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return encoded_jwt
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        token = credentials.credentials
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = payload.get("sub")
+        if user_id is None:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        
+        user = await db.users.find_one({"id": user_id}, {"_id": 0})
+        if user is None:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+# Initialize default codes on startup
+@app.on_event("startup")
+async def startup_event():
+    # Create owner account if not exists
+    owner_email = "majddary965@gmail.com"
+    owner = await db.users.find_one({"email": owner_email})
+    if not owner:
+        owner_data = {
+            "id": str(uuid.uuid4()),
+            "email": owner_email,
+            "name": "Admin",
+            "password": get_password_hash("Mmaa3551"),
+            "is_owner": True,
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db.users.insert_one(owner_data)
+        logger.info(f"Owner account created: {owner_email}")
+    
+    # Initialize codes if empty
+    count = await db.codes.count_documents({})
+    if count == 0:
+        default_codes = [
+            # Python (5 codes)
+            {"name": "دالة حساب المجموع", "description": "دالة بسيطة لحساب مجموع رقمين", "code": "def sum_numbers(a, b):\n    return a + b\n\nresult = sum_numbers(5, 3)\nprint(result)  # 8", "language": "Python"},
+            {"name": "دالة عكس النص", "description": "دالة لعكس ترتيب النص", "code": "def reverse_string(text):\n    return text[::-1]\n\nresult = reverse_string('مرحبا')\nprint(result)", "language": "Python"},
+            {"name": "فحص العدد الزوجي", "description": "دالة للتحقق من أن العدد زوجي", "code": "def is_even(number):\n    return number % 2 == 0\n\nprint(is_even(4))  # True\nprint(is_even(5))  # False", "language": "Python"},
+            {"name": "حساب المضروب", "description": "دالة لحساب المضروب (Factorial)", "code": "def factorial(n):\n    if n == 0 or n == 1:\n        return 1\n    return n * factorial(n-1)\n\nprint(factorial(5))  # 120", "language": "Python"},
+            {"name": "إيجاد أكبر عدد", "description": "دالة لإيجاد أكبر عدد في قائمة", "code": "def find_max(numbers):\n    return max(numbers)\n\nnums = [3, 7, 2, 9, 1]\nprint(find_max(nums))  # 9", "language": "Python"},
+            
+            # JavaScript (5 codes)
+            {"name": "تحويل النص لأحرف كبيرة", "description": "دالة لتحويل النص إلى أحرف كبيرة", "code": "function toUpperCase(text) {\n    return text.toUpperCase();\n}\n\nconsole.log(toUpperCase('hello'));  // HELLO", "language": "JavaScript"},
+            {"name": "فلترة الأعداد الزوجية", "description": "فلترة الأرقام الزوجية من مصفوفة", "code": "function filterEven(numbers) {\n    return numbers.filter(num => num % 2 === 0);\n}\n\nconsole.log(filterEven([1,2,3,4,5,6]));  // [2,4,6]", "language": "JavaScript"},
+            {"name": "دالة التأخير (Promise)", "description": "دالة للتأخير باستخدام Promise", "code": "function delay(ms) {\n    return new Promise(resolve => setTimeout(resolve, ms));\n}\n\nasync function demo() {\n    console.log('Start');\n    await delay(2000);\n    console.log('After 2 seconds');\n}\n\ndemo();", "language": "JavaScript"},
+            {"name": "حساب المتوسط", "description": "حساب المتوسط الحسابي لمصفوفة أرقام", "code": "function average(numbers) {\n    const sum = numbers.reduce((a, b) => a + b, 0);\n    return sum / numbers.length;\n}\n\nconsole.log(average([1,2,3,4,5]));  // 3", "language": "JavaScript"},
+            {"name": "إزالة التكرارات", "description": "إزالة العناصر المكررة من المصفوفة", "code": "function removeDuplicates(arr) {\n    return [...new Set(arr)];\n}\n\nconsole.log(removeDuplicates([1,2,2,3,4,4,5]));  // [1,2,3,4,5]", "language": "JavaScript"},
+            
+            # HTML (5 codes)
+            {"name": "نموذج تسجيل بسيط", "description": "نموذج HTML بسيط للتسجيل", "code": "<form>\n    <label for='name'>الاسم:</label>\n    <input type='text' id='name' name='name'>\n    <label for='email'>البريد:</label>\n    <input type='email' id='email' name='email'>\n    <button type='submit'>تسجيل</button>\n</form>", "language": "HTML"},
+            {"name": "قائمة منسدلة", "description": "قائمة اختيارات منسدلة", "code": "<select>\n    <option value='1'>الخيار الأول</option>\n    <option value='2'>الخيار الثاني</option>\n    <option value='3'>الخيار الثالث</option>\n</select>", "language": "HTML"},
+            {"name": "جدول بيانات", "description": "جدول HTML بسيط", "code": "<table border='1'>\n    <tr>\n        <th>الاسم</th>\n        <th>العمر</th>\n    </tr>\n    <tr>\n        <td>أحمد</td>\n        <td>25</td>\n    </tr>\n    <tr>\n        <td>سارة</td>\n        <td>22</td>\n    </tr>\n</table>", "language": "HTML"},
+            {"name": "بطاقة منتج", "description": "بطاقة عرض منتج", "code": "<div class='card'>\n    <img src='product.jpg' alt='منتج'>\n    <h3>اسم المنتج</h3>\n    <p>وصف المنتج هنا</p>\n    <span>السعر: 100 ريال</span>\n    <button>شراء</button>\n</div>", "language": "HTML"},
+            {"name": "فيديو مضمن", "description": "تضمين فيديو في الصفحة", "code": "<video width='320' height='240' controls>\n    <source src='movie.mp4' type='video/mp4'>\n    المتصفح لا يدعم الفيديو\n</video>", "language": "HTML"},
+            
+            # CSS (5 codes)
+            {"name": "تنسيق الزر", "description": "تنسيق زر جميل", "code": ".button {\n    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);\n    color: white;\n    padding: 12px 24px;\n    border: none;\n    border-radius: 8px;\n    cursor: pointer;\n    transition: transform 0.2s;\n}\n\n.button:hover {\n    transform: scale(1.05);\n}", "language": "CSS"},
+            {"name": "تنسيق البطاقة", "description": "بطاقة بظل جميل", "code": ".card {\n    background: white;\n    border-radius: 12px;\n    box-shadow: 0 4px 6px rgba(0,0,0,0.1);\n    padding: 20px;\n    transition: box-shadow 0.3s;\n}\n\n.card:hover {\n    box-shadow: 0 10px 20px rgba(0,0,0,0.15);\n}", "language": "CSS"},
+            {"name": "تنسيق مركزي (Flexbox)", "description": "توسيط العناصر", "code": ".container {\n    display: flex;\n    justify-content: center;\n    align-items: center;\n    height: 100vh;\n}", "language": "CSS"},
+            {"name": "رسوم متحركة للتحميل", "description": "دائرة تحميل متحركة", "code": "@keyframes spin {\n    0% { transform: rotate(0deg); }\n    100% { transform: rotate(360deg); }\n}\n\n.loader {\n    border: 4px solid #f3f3f3;\n    border-top: 4px solid #3498db;\n    border-radius: 50%;\n    width: 40px;\n    height: 40px;\n    animation: spin 1s linear infinite;\n}", "language": "CSS"},
+            {"name": "تنسيق Grid", "description": "شبكة عرض العناصر", "code": ".grid-container {\n    display: grid;\n    grid-template-columns: repeat(3, 1fr);\n    gap: 20px;\n    padding: 20px;\n}\n\n@media (max-width: 768px) {\n    .grid-container {\n        grid-template-columns: 1fr;\n    }\n}", "language": "CSS"},
+            
+            # Java (5 codes)
+            {"name": "دالة حساب المساحة", "description": "حساب مساحة المستطيل", "code": "public class Rectangle {\n    public static double area(double length, double width) {\n        return length * width;\n    }\n    \n    public static void main(String[] args) {\n        System.out.println(area(5, 3));  // 15.0\n    }\n}", "language": "Java"},
+            {"name": "فحص العدد الأولي", "description": "التحقق من أن العدد أولي", "code": "public class PrimeCheck {\n    public static boolean isPrime(int n) {\n        if (n <= 1) return false;\n        for (int i = 2; i <= Math.sqrt(n); i++) {\n            if (n % i == 0) return false;\n        }\n        return true;\n    }\n    \n    public static void main(String[] args) {\n        System.out.println(isPrime(17));  // true\n    }\n}", "language": "Java"},
+            {"name": "ترتيب المصفوفة", "description": "ترتيب المصفوفة تصاعدياً", "code": "import java.util.Arrays;\n\npublic class SortArray {\n    public static void main(String[] args) {\n        int[] numbers = {5, 2, 8, 1, 9};\n        Arrays.sort(numbers);\n        System.out.println(Arrays.toString(numbers));\n    }\n}", "language": "Java"},
+            {"name": "عكس النص", "description": "عكس ترتيب النص", "code": "public class ReverseString {\n    public static String reverse(String str) {\n        return new StringBuilder(str).reverse().toString();\n    }\n    \n    public static void main(String[] args) {\n        System.out.println(reverse(\"Hello\"));  // olleH\n    }\n}", "language": "Java"},
+            {"name": "حساب المتوسط", "description": "حساب متوسط الأرقام", "code": "public class Average {\n    public static double calculateAverage(int[] numbers) {\n        int sum = 0;\n        for (int num : numbers) {\n            sum += num;\n        }\n        return (double) sum / numbers.length;\n    }\n    \n    public static void main(String[] args) {\n        int[] nums = {10, 20, 30, 40, 50};\n        System.out.println(calculateAverage(nums));  // 30.0\n    }\n}", "language": "Java"},
+            
+            # SQL (5 codes)
+            {"name": "إنشاء جدول المستخدمين", "description": "إنشاء جدول قاعدة بيانات", "code": "CREATE TABLE users (\n    id INT PRIMARY KEY AUTO_INCREMENT,\n    name VARCHAR(100) NOT NULL,\n    email VARCHAR(100) UNIQUE NOT NULL,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);", "language": "SQL"},
+            {"name": "إضافة مستخدم جديد", "description": "إدراج مستخدم في الجدول", "code": "INSERT INTO users (name, email)\nVALUES ('أحمد محمد', 'ahmed@example.com');", "language": "SQL"},
+            {"name": "البحث عن المستخدمين", "description": "استعلام لعرض المستخدمين", "code": "SELECT * FROM users\nWHERE name LIKE '%أحمد%'\nORDER BY created_at DESC;", "language": "SQL"},
+            {"name": "تحديث بيانات المستخدم", "description": "تعديل بيانات مستخدم", "code": "UPDATE users\nSET email = 'newemail@example.com'\nWHERE id = 1;", "language": "SQL"},
+            {"name": "الربط بين الجداول (Join)", "description": "ربط جدولين", "code": "SELECT users.name, orders.total\nFROM users\nINNER JOIN orders ON users.id = orders.user_id\nWHERE orders.total > 100;", "language": "SQL"},
+        ]
+        
+        for code_data in default_codes:
+            code_obj = {
+                "id": str(uuid.uuid4()),
+                "name": code_data["name"],
+                "description": code_data["description"],
+                "code": code_data["code"],
+                "language": code_data["language"],
+                "added_by": "system",
+                "added_by_name": "النظام",
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }
+            await db.codes.insert_one(code_obj)
+        
+        logger.info("Initialized 30 default codes")
+
+# Auth Routes
+@api_router.post("/register")
+async def register(user_data: UserRegister):
+    # Check if user exists
+    existing = await db.users.find_one({"email": user_data.email})
+    if existing:
+        raise HTTPException(status_code=400, detail="البريد الإلكتروني مستخدم بالفعل")
+    
+    user_dict = {
+        "id": str(uuid.uuid4()),
+        "email": user_data.email,
+        "name": user_data.name,
+        "password": get_password_hash(user_data.password),
+        "is_owner": False,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    
+    await db.users.insert_one(user_dict)
+    
+    token = create_access_token({"sub": user_dict["id"]})
+    
+    return {
+        "token": token,
+        "user": {
+            "id": user_dict["id"],
+            "email": user_dict["email"],
+            "name": user_dict["name"],
+            "is_owner": user_dict["is_owner"]
+        }
+    }
+
+@api_router.post("/login")
+async def login(login_data: UserLogin):
+    user = await db.users.find_one({"email": login_data.email})
+    if not user or not verify_password(login_data.password, user["password"]):
+        raise HTTPException(status_code=401, detail="البريد الإلكتروني أو كلمة المرور غير صحيحة")
+    
+    token = create_access_token({"sub": user["id"]})
+    
+    return {
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "email": user["email"],
+            "name": user["name"],
+            "is_owner": user.get("is_owner", False)
+        }
+    }
+
+# Codes Routes
+@api_router.get("/codes")
+async def get_codes(language: Optional[str] = None, search: Optional[str] = None):
+    query = {}
+    if language:
+        query["language"] = language
+    if search:
+        query["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"description": {"$regex": search, "$options": "i"}}
+        ]
+    
+    codes = await db.codes.find(query, {"_id": 0}).to_list(1000)
+    return codes
+
+@api_router.post("/codes")
+async def create_code(code_data: CodeCreate, current_user: dict = Depends(get_current_user)):
+    code_dict = {
+        "id": str(uuid.uuid4()),
+        "name": code_data.name,
+        "description": code_data.description,
+        "code": code_data.code,
+        "language": code_data.language,
+        "added_by": current_user["id"],
+        "added_by_name": current_user["name"],
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    
+    await db.codes.insert_one(code_dict)
+    return code_dict
+
+# Support/Tickets Routes
+@api_router.get("/tickets")
+async def get_tickets(current_user: dict = Depends(get_current_user)):
+    if current_user.get("is_owner"):
+        # Owner sees all tickets
+        tickets = await db.tickets.find({}, {"_id": 0}).to_list(1000)
+    else:
+        # Users see only their tickets
+        tickets = await db.tickets.find({"user_id": current_user["id"]}, {"_id": 0}).to_list(1000)
+    
+    return tickets
+
+@api_router.post("/tickets")
+async def create_ticket(ticket_data: TicketCreate, current_user: dict = Depends(get_current_user)):
+    first_message = Message(
+        sender_id=current_user["id"],
+        sender_name=current_user["name"],
+        message=ticket_data.message
+    )
+    
+    ticket_dict = {
+        "id": str(uuid.uuid4()),
+        "user_id": current_user["id"],
+        "user_name": current_user["name"],
+        "user_email": current_user["email"],
+        "subject": ticket_data.subject,
+        "messages": [first_message.model_dump()],
+        "status": "open",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    
+    # Serialize datetime in messages
+    for msg in ticket_dict["messages"]:
+        msg["timestamp"] = msg["timestamp"].isoformat()
+    
+    await db.tickets.insert_one(ticket_dict)
+    return ticket_dict
+
+@api_router.post("/tickets/{ticket_id}/message")
+async def add_message(ticket_id: str, message_data: MessageCreate, current_user: dict = Depends(get_current_user)):
+    ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="التذكرة غير موجودة")
+    
+    # Check permissions
+    if not current_user.get("is_owner") and ticket["user_id"] != current_user["id"]:
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    new_message = Message(
+        sender_id=current_user["id"],
+        sender_name=current_user["name"],
+        message=message_data.message
+    )
+    
+    new_msg_dict = new_message.model_dump()
+    new_msg_dict["timestamp"] = new_msg_dict["timestamp"].isoformat()
+    
+    await db.tickets.update_one(
+        {"id": ticket_id},
+        {"$push": {"messages": new_msg_dict}}
+    )
+    
+    return {"success": True, "message": new_msg_dict}
+
+@api_router.delete("/tickets/{ticket_id}")
+async def delete_ticket(ticket_id: str, current_user: dict = Depends(get_current_user)):
+    ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="التذكرة غير موجودة")
+    
+    # Only ticket owner or admin can delete
+    if not current_user.get("is_owner") and ticket["user_id"] != current_user["id"]:
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    result = await db.tickets.delete_one({"id": ticket_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="فشل الحذف")
+    
+    return {"success": True, "message": "تم حذف التذكرة بنجاح"}
+
+@api_router.put("/tickets/{ticket_id}/close")
+async def close_ticket(ticket_id: str, current_user: dict = Depends(get_current_user)):
+    ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="التذكرة غير موجودة")
+    
+    if not current_user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="فقط المالك يمكنه إغلاق التذاكر")
+    
+    await db.tickets.update_one(
+        {"id": ticket_id},
+        {"$set": {"status": "closed"}}
+    )
+    
+    return {"success": True, "message": "تم إغلاق التذكرة"}
+
+app.include_router(api_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()
+
+────────────────────────────────────────────────────────────────────────────────
+ملف: backend/requirements.txt
+────────────────────────────────────────────────────────────────────────────────
+
+annotated-types==0.7.0
+anyio==4.11.0
+bcrypt==4.1.3
+black==25.9.0
+boto3==1.40.59
+botocore==1.40.59
+certifi==2025.10.5
+cffi==2.0.0
+charset-normalizer==3.4.4
+click==8.3.0
+cryptography==46.0.3
+dnspython==2.8.0
+ecdsa==0.19.1
+email-validator==2.3.0
+fastapi==0.110.1
+flake8==7.3.0
+h11==0.16.0
+idna==3.11
+iniconfig==2.3.0
+isort==7.0.0
+jmespath==1.0.1
+jq==1.10.0
+markdown-it-py==4.0.0
+mccabe==0.7.0
+mdurl==0.1.2
+motor==3.3.1
+mypy==1.18.2
+mypy_extensions==1.1.0
+numpy==2.3.4
+oauthlib==3.3.1
+packaging==25.0
+pandas==2.3.3
+passlib==1.7.4
+pathspec==0.12.1
+platformdirs==4.5.0
+pluggy==1.6.0
+pyasn1==0.6.1
+pycodestyle==2.14.0
+pycparser==2.23
+pydantic==2.12.3
+pydantic_core==2.41.4
+pyflakes==3.4.0
+Pygments==2.19.2
+PyJWT==2.10.1
+pymongo==4.5.0
+pytest==8.4.2
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.1
+python-jose==3.5.0
+python-multipart==0.0.20
+pytokens==0.2.0
+pytz==2025.2
+requests==2.32.5
+requests-oauthlib==2.0.0
+rich==14.2.0
+rsa==4.9.1
+s3transfer==0.14.0
+s5cmd==0.2.0
+shellingham==1.5.4
+six==1.17.0
+sniffio==1.3.1
+starlette==0.37.2
+typer==0.20.0
+typing-inspection==0.4.2
+typing_extensions==4.15.0
+tzdata==2025.2
+urllib3==2.5.0
+uvicorn==0.25.0
+watchfiles==1.1.1
+
+────────────────────────────────────────────────────────────────────────────────
+ملف: backend/.env
+────────────────────────────────────────────────────────────────────────────────
+
+MONGO_URL="mongodb://localhost:27017"
+DB_NAME="test_database"
+CORS_ORIGINS="*"
+SECRET_KEY="your-secret-key-change-this-in-production-12345678"
+────────────────────────────────────────────────────────────────────────────────
+ملف: frontend/src/App.js
+────────────────────────────────────────────────────────────────────────────────
+
+import { useState, useEffect } from "react";
+import "@/App.css";
+import axios from "axios";
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const API = `${BACKEND_URL}/api`;
+
+function App() {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(localStorage.getItem("token"));
+  const [view, setView] = useState("codes"); // codes, support, addCode
+  const [showAuth, setShowAuth] = useState(false);
+  const [isLogin, setIsLogin] = useState(true);
+  
+  // Auth form
+  const [authForm, setAuthForm] = useState({ email: "", password: "", name: "" });
+  
+  // Codes
+  const [codes, setCodes] = useState([]);
+  const [selectedLang, setSelectedLang] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [expandedCode, setExpandedCode] = useState(null);
+  
+  // Add code form
+  const [codeForm, setCodeForm] = useState({
+    name: "",
+    description: "",
+    code: "",
+    language: "Python"
+  });
+  
+  // Tickets
+  const [tickets, setTickets] = useState([]);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [newTicketForm, setNewTicketForm] = useState({ subject: "", message: "" });
+  const [replyMessage, setReplyMessage] = useState("");
+  const [showNewTicket, setShowNewTicket] = useState(false);
+
+  useEffect(() => {
+    if (token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      fetchUser();
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (user) {
+      if (view === "codes") {
+        fetchCodes();
+      } else if (view === "support") {
+        fetchTickets();
+      }
+    }
+  }, [user, view, selectedLang, searchQuery]);
+
+  const fetchUser = async () => {
+    try {
+      // Token is already validated on backend
+      // We just need to confirm it works
+    } catch (error) {
+      console.error("Token invalid", error);
+      logout();
+    }
+  };
+
+  const fetchCodes = async () => {
+    try {
+      let url = `${API}/codes?`;
+      if (selectedLang !== "all") {
+        url += `language=${selectedLang}&`;
+      }
+      if (searchQuery) {
+        url += `search=${searchQuery}`;
+      }
+      const response = await axios.get(url);
+      setCodes(response.data);
+    } catch (error) {
+      console.error("Error fetching codes", error);
+    }
+  };
+
+  const fetchTickets = async () => {
+    try {
+      const response = await axios.get(`${API}/tickets`);
+      setTickets(response.data);
+    } catch (error) {
+      console.error("Error fetching tickets", error);
+    }
+  };
+
+  const handleAuth = async (e) => {
+    e.preventDefault();
+    try {
+      const endpoint = isLogin ? "/login" : "/register";
+      const response = await axios.post(`${API}${endpoint}`, authForm);
+      setToken(response.data.token);
+      setUser(response.data.user);
+      localStorage.setItem("token", response.data.token);
+      axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
+      setShowAuth(false);
+      setAuthForm({ email: "", password: "", name: "" });
+    } catch (error) {
+      alert(error.response?.data?.detail || "حدث خطأ");
+    }
+  };
+
+  const logout = () => {
+    setToken(null);
+    setUser(null);
+    localStorage.removeItem("token");
+    delete axios.defaults.headers.common['Authorization'];
+  };
+
+  const handleAddCode = async (e) => {
+    e.preventDefault();
+    try {
+      await axios.post(`${API}/codes`, codeForm);
+      alert("تم إضافة الكود بنجاح!");
+      setCodeForm({ name: "", description: "", code: "", language: "Python" });
+      setView("codes");
+      fetchCodes();
+    } catch (error) {
+      alert("فشل في إضافة الكود");
+    }
+  };
+
+  const copyCode = (code) => {
+    navigator.clipboard.writeText(code);
+    alert("تم نسخ الكود!");
+  };
+
+  const handleCreateTicket = async (e) => {
+    e.preventDefault();
+    try {
+      await axios.post(`${API}/tickets`, newTicketForm);
+      alert("تم إنشاء التذكرة بنجاح!");
+      setNewTicketForm({ subject: "", message: "" });
+      setShowNewTicket(false);
+      fetchTickets();
+    } catch (error) {
+      alert("فشل في إنشاء التذكرة");
+    }
+  };
+
+  const handleReply = async (ticketId) => {
+    try {
+      await axios.post(`${API}/tickets/${ticketId}/message`, { message: replyMessage });
+      setReplyMessage("");
+      fetchTickets();
+      // Update selected ticket
+      const updated = await axios.get(`${API}/tickets`);
+      const ticket = updated.data.find(t => t.id === ticketId);
+      setSelectedTicket(ticket);
+    } catch (error) {
+      alert("فشل في إرسال الرسالة");
+    }
+  };
+
+  const handleDeleteTicket = async (ticketId) => {
+    if (!window.confirm("هل أنت متأكد من حذف هذه التذكرة؟")) return;
+    try {
+      await axios.delete(`${API}/tickets/${ticketId}`);
+      alert("تم حذف التذكرة بنجاح!");
+      setSelectedTicket(null);
+      fetchTickets();
+    } catch (error) {
+      alert("فشل في حذف التذكرة");
+    }
+  };
+
+  const handleCloseTicket = async (ticketId) => {
+    try {
+      await axios.put(`${API}/tickets/${ticketId}/close`);
+      alert("تم إغلاق التذكرة!");
+      fetchTickets();
+      const updated = await axios.get(`${API}/tickets`);
+      const ticket = updated.data.find(t => t.id === ticketId);
+      setSelectedTicket(ticket);
+    } catch (error) {
+      alert("فشل في إغلاق التذكرة");
+    }
+  };
+
+  // If not logged in
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-50 via-blue-50 to-pink-50">
+        <div className="container mx-auto px-4 py-8">
+          <div className="text-center mb-12">
+            <h1 className="text-5xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent mb-4">
+              موقع الأكواد البرمجية
+            </h1>
+            <p className="text-xl text-gray-600">مكتبة أكواد برمجية شاملة لجميع اللغات</p>
+          </div>
+          
+          {!showAuth ? (
+            <div className="text-center">
+              <button
+                onClick={() => setShowAuth(true)}
+                className="bg-gradient-to-r from-purple-600 to-blue-600 text-white px-8 py-3 rounded-lg text-lg font-semibold hover:shadow-lg transition-all transform hover:scale-105"
+              >
+                تسجيل الدخول / إنشاء حساب
+              </button>
+            </div>
+          ) : (
+            <div className="max-w-md mx-auto bg-white rounded-2xl shadow-xl p-8">
+              <div className="flex gap-2 mb-6">
+                <button
+                  onClick={() => setIsLogin(true)}
+                  className={`flex-1 py-2 rounded-lg font-semibold transition-all ${
+                    isLogin
+                      ? "bg-gradient-to-r from-purple-600 to-blue-600 text-white"
+                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                  }`}
+                >
+                  تسجيل الدخول
+                </button>
+                <button
+                  onClick={() => setIsLogin(false)}
+                  className={`flex-1 py-2 rounded-lg font-semibold transition-all ${
+                    !isLogin
+                      ? "bg-gradient-to-r from-purple-600 to-blue-600 text-white"
+                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                  }`}
+                >
+                  إنشاء حساب
+                </button>
+              </div>
+              
+              <form onSubmit={handleAuth} className="space-y-4">
+                {!isLogin && (
+                  <input
+                    type="text"
+                    placeholder="الاسم"
+                    value={authForm.name}
+                    onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
+                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                    required={!isLogin}
+                  />
+                )}
+                <input
+                  type="email"
+                  placeholder="البريد الإلكتروني"
+                  value={authForm.email}
+                  onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  required
+                />
+                <input
+                  type="password"
+                  placeholder="كلمة المرور"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="w-full bg-gradient-to-r from-purple-600 to-blue-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg transition-all"
+                >
+                  {isLogin ? "دخول" : "إنشاء حساب"}
+                </button>
+              </form>
+              
+              <button
+                onClick={() => setShowAuth(false)}
+                className="w-full mt-4 text-gray-600 hover:text-gray-800"
+              >
+                إلغاء
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Logged in
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-purple-50 via-blue-50 to-pink-50">
+      {/* Header */}
+      <header className="bg-white shadow-md">
+        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
+          <h1 className="text-2xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent">
+            موقع الأكواد البرمجية
+          </h1>
+          <div className="flex items-center gap-4">
+            <span className="text-gray-700">مرحباً، {user.name}</span>
+            {user.is_owner && <span className="bg-gradient-to-r from-yellow-400 to-orange-500 text-white px-3 py-1 rounded-full text-sm font-semibold">المالك</span>}
+            <button
+              onClick={logout}
+              className="bg-red-500 text-white px-4 py-2 rounded-lg hover:bg-red-600 transition-all"
+            >
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Navigation */}
+      <nav className="bg-white shadow-sm mt-2">
+        <div className="container mx-auto px-4">
+          <div className="flex gap-4">
+            <button
+              onClick={() => setView("codes")}
+              className={`px-6 py-3 font-semibold transition-all ${
+                view === "codes"
+                  ? "border-b-4 border-purple-600 text-purple-600"
+                  : "text-gray-600 hover:text-purple-600"
+              }`}
+            >
+              الأكواد
+            </button>
+            <button
+              onClick={() => setView("support")}
+              className={`px-6 py-3 font-semibold transition-all ${
+                view === "support"
+                  ? "border-b-4 border-purple-600 text-purple-600"
+                  : "text-gray-600 hover:text-purple-600"
+              }`}
+            >
+              الدعم الفني
+            </button>
+            <button
+              onClick={() => setView("addCode")}
+              className={`px-6 py-3 font-semibold transition-all ${
+                view === "addCode"
+                  ? "border-b-4 border-purple-600 text-purple-600"
+                  : "text-gray-600 hover:text-purple-600"
+              }`}
+            >
+              إضافة كود
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      {/* Main Content */}
+      <main className="container mx-auto px-4 py-8">
+        {view === "codes" && (
+          <div>
+            {/* Filters */}
+            <div className="bg-white rounded-xl shadow-md p-6 mb-6">
+              <div className="grid md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-gray-700 font-semibold mb-2">اللغة البرمجية:</label>
+                  <select
+                    value={selectedLang}
+                    onChange={(e) => setSelectedLang(e.target.value)}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                  >
+                    <option value="all">جميع اللغات</option>
+                    <option value="Python">Python</option>
+                    <option value="JavaScript">JavaScript</option>
+                    <option value="HTML">HTML</option>
+                    <option value="CSS">CSS</option>
+                    <option value="Java">Java</option>
+                    <option value="SQL">SQL</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-gray-700 font-semibold mb-2">البحث:</label>
+                  <input
+                    type="text"
+                    placeholder="ابحث في الأكواد..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Codes Grid */}
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {codes.map((code) => (
+                <div key={code.id} className="bg-white rounded-xl shadow-md p-6 hover:shadow-xl transition-all">
+                  <div className="flex items-start justify-between mb-3">
+                    <h3 className="text-xl font-bold text-gray-800">{code.name}</h3>
+                    <span className="bg-gradient-to-r from-purple-500 to-blue-500 text-white px-3 py-1 rounded-full text-sm font-semibold">
+                      {code.language}
+                    </span>
+                  </div>
+                  <p className="text-gray-600 mb-4">{code.description}</p>
+                  
+                  {expandedCode === code.id && (
+                    <pre className="bg-gray-100 p-4 rounded-lg overflow-x-auto mb-4 text-sm">
+                      <code>{code.code}</code>
+                    </pre>
+                  )}
+                  
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setExpandedCode(expandedCode === code.id ? null : code.id)}
+                      className="flex-1 bg-gradient-to-r from-blue-500 to-cyan-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all"
+                    >
+                      {expandedCode === code.id ? "إخفاء" : "عرض الكود"}
+                    </button>
+                    <button
+                      onClick={() => copyCode(code.code)}
+                      className="bg-gradient-to-r from-green-500 to-teal-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all"
+                    >
+                      نسخ
+                    </button>
+                  </div>
+                  
+                  <div className="mt-3 text-sm text-gray-500">
+                    أضيف بواسطة: {code.added_by_name}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {codes.length === 0 && (
+              <div className="text-center py-12 text-gray-500">
+                لا توجد أكواد متاحة
+              </div>
+            )}
+          </div>
+        )}
+
+        {view === "addCode" && (
+          <div className="max-w-2xl mx-auto bg-white rounded-xl shadow-md p-8">
+            <h2 className="text-2xl font-bold mb-6 text-gray-800">إضافة كود جديد</h2>
+            <form onSubmit={handleAddCode} className="space-y-4">
+              <div>
+                <label className="block text-gray-700 font-semibold mb-2">اسم الكود (بالعربي):</label>
+                <input
+                  type="text"
+                  value={codeForm.name}
+                  onChange={(e) => setCodeForm({ ...codeForm, name: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                  required
+                />
+              </div>
+              
+              <div>
+                <label className="block text-gray-700 font-semibold mb-2">اللغة البرمجية:</label>
+                <select
+                  value={codeForm.language}
+                  onChange={(e) => setCodeForm({ ...codeForm, language: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                >
+                  <option value="Python">Python</option>
+                  <option value="JavaScript">JavaScript</option>
+                  <option value="HTML">HTML</option>
+                  <option value="CSS">CSS</option>
+                  <option value="Java">Java</option>
+                  <option value="SQL">SQL</option>
+                </select>
+              </div>
+              
+              <div>
+                <label className="block text-gray-700 font-semibold mb-2">الوصف:</label>
+                <textarea
+                  value={codeForm.description}
+                  onChange={(e) => setCodeForm({ ...codeForm, description: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                  rows="3"
+                  required
+                />
+              </div>
+              
+              <div>
+                <label className="block text-gray-700 font-semibold mb-2">الكود:</label>
+                <textarea
+                  value={codeForm.code}
+                  onChange={(e) => setCodeForm({ ...codeForm, code: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 font-mono"
+                  rows="10"
+                  required
+                />
+              </div>
+              
+              <button
+                type="submit"
+                className="w-full bg-gradient-to-r from-purple-600 to-blue-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg transition-all"
+              >
+                إضافة الكود
+              </button>
+            </form>
+          </div>
+        )}
+
+        {view === "support" && (
+          <div className="grid md:grid-cols-3 gap-6">
+            {/* Tickets List */}
+            <div className="md:col-span-1 bg-white rounded-xl shadow-md p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-xl font-bold text-gray-800">التذاكر</h2>
+                <button
+                  onClick={() => setShowNewTicket(true)}
+                  className="bg-gradient-to-r from-green-500 to-teal-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all text-sm"
+                >
+                  + جديد
+                </button>
+              </div>
+              
+              <div className="space-y-3 max-h-[600px] overflow-y-auto">
+                {tickets.map((ticket) => (
+                  <div
+                    key={ticket.id}
+                    onClick={() => setSelectedTicket(ticket)}
+                    className={`p-4 rounded-lg cursor-pointer transition-all ${
+                      selectedTicket?.id === ticket.id
+                        ? "bg-gradient-to-r from-purple-100 to-blue-100 border-2 border-purple-500"
+                        : "bg-gray-50 hover:bg-gray-100"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between mb-2">
+                      <h3 className="font-semibold text-gray-800">{ticket.subject}</h3>
+                      <span
+                        className={`px-2 py-1 rounded text-xs font-semibold ${
+                          ticket.status === "open"
+                            ? "bg-green-200 text-green-800"
+                            : "bg-gray-200 text-gray-800"
+                        }`}
+                      >
+                        {ticket.status === "open" ? "مفتوح" : "مغلق"}
+                      </span>
+                    </div>
+                    <p className="text-sm text-gray-600">{ticket.user_name}</p>
+                    <p className="text-xs text-gray-500 mt-1">{ticket.messages.length} رسالة</p>
+                  </div>
+                ))}
+                
+                {tickets.length === 0 && (
+                  <p className="text-center text-gray-500 py-8">لا توجد تذاكر</p>
+                )}
+              </div>
+            </div>
+
+            {/* Ticket Detail */}
+            <div className="md:col-span-2">
+              {showNewTicket ? (
+                <div className="bg-white rounded-xl shadow-md p-6">
+                  <h2 className="text-xl font-bold mb-4 text-gray-800">تذكرة جديدة</h2>
+                  <form onSubmit={handleCreateTicket} className="space-y-4">
+                    <div>
+                      <label className="block text-gray-700 font-semibold mb-2">الموضوع:</label>
+                      <input
+                        type="text"
+                        value={newTicketForm.subject}
+                        onChange={(e) => setNewTicketForm({ ...newTicketForm, subject: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-semibold mb-2">الرسالة:</label>
+                      <textarea
+                        value={newTicketForm.message}
+                        onChange={(e) => setNewTicketForm({ ...newTicketForm, message: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                        rows="5"
+                        required
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 bg-gradient-to-r from-purple-600 to-blue-600 text-white py-2 rounded-lg font-semibold hover:shadow-lg transition-all"
+                      >
+                        إنشاء التذكرة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowNewTicket(false)}
+                        className="px-6 bg-gray-300 text-gray-700 py-2 rounded-lg hover:bg-gray-400 transition-all"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : selectedTicket ? (
+                <div className="bg-white rounded-xl shadow-md p-6">
+                  <div className="flex items-start justify-between mb-6">
+                    <div>
+                      <h2 className="text-xl font-bold text-gray-800 mb-2">{selectedTicket.subject}</h2>
+                      <p className="text-sm text-gray-600">من: {selectedTicket.user_name} ({selectedTicket.user_email})</p>
+                    </div>
+                    <div className="flex gap-2">
+                      {user.is_owner && selectedTicket.status === "open" && (
+                        <button
+                          onClick={() => handleCloseTicket(selectedTicket.id)}
+                          className="bg-gradient-to-r from-orange-500 to-red-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all text-sm"
+                        >
+                          إغلاق
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleDeleteTicket(selectedTicket.id)}
+                        className="bg-gradient-to-r from-red-500 to-pink-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all text-sm"
+                      >
+                        🗑️ حذف
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Messages */}
+                  <div className="space-y-4 mb-6 max-h-[400px] overflow-y-auto">
+                    {selectedTicket.messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`p-4 rounded-lg ${
+                          msg.sender_id === user.id
+                            ? "bg-gradient-to-r from-purple-100 to-blue-100 ml-12"
+                            : "bg-gradient-to-r from-gray-100 to-gray-200 mr-12"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="font-semibold text-gray-800">{msg.sender_name}</span>
+                          <span className="text-xs text-gray-500">
+                            {new Date(msg.timestamp).toLocaleString('ar-SA')}
+                          </span>
+                        </div>
+                        <p className="text-gray-700">{msg.message}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Reply */}
+                  {selectedTicket.status === "open" && (
+                    <div className="border-t pt-4">
+                      <textarea
+                        value={replyMessage}
+                        onChange={(e) => setReplyMessage(e.target.value)}
+                        placeholder="اكتب ردك هنا..."
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 mb-2"
+                        rows="3"
+                      />
+                      <button
+                        onClick={() => handleReply(selectedTicket.id)}
+                        disabled={!replyMessage.trim()}
+                        className="w-full bg-gradient-to-r from-purple-600 to-blue-600 text-white py-2 rounded-lg font-semibold hover:shadow-lg transition-all disabled:opacity-50"
+                      >
+                        إرسال الرد
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl shadow-md p-6 text-center text-gray-500">
+                  اختر تذكرة لعرض التفاصيل
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;
+
+────────────────────────────────────────────────────────────────────────────────
+ملف: frontend/src/App.css
+────────────────────────────────────────────────────────────────────────────────
+
+* {
+  font-family: 'Cairo', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.App {
+  text-align: right;
+  direction: rtl;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(135deg, #764ba2 0%, #667eea 100%);
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.5s ease-out;
+}
+
+────────────────────────────────────────────────────────────────────────────────
+ملف: frontend/package.json
+────────────────────────────────────────────────────────────────────────────────
+
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@hookform/resolvers": "^5.0.1",
+    "@radix-ui/react-accordion": "^1.2.8",
+    "@radix-ui/react-alert-dialog": "^1.1.11",
+    "@radix-ui/react-aspect-ratio": "^1.1.4",
+    "@radix-ui/react-avatar": "^1.1.7",
+    "@radix-ui/react-checkbox": "^1.2.3",
+    "@radix-ui/react-collapsible": "^1.1.8",
+    "@radix-ui/react-context-menu": "^2.2.12",
+    "@radix-ui/react-dialog": "^1.1.11",
+    "@radix-ui/react-dropdown-menu": "^2.1.12",
+    "@radix-ui/react-hover-card": "^1.1.11",
+    "@radix-ui/react-label": "^2.1.4",
+    "@radix-ui/react-menubar": "^1.1.12",
+    "@radix-ui/react-navigation-menu": "^1.2.10",
+    "@radix-ui/react-popover": "^1.1.11",
+    "@radix-ui/react-progress": "^1.1.4",
+    "@radix-ui/react-radio-group": "^1.3.4",
+    "@radix-ui/react-scroll-area": "^1.2.6",
+    "@radix-ui/react-select": "^2.2.2",
+    "@radix-ui/react-separator": "^1.1.4",
+    "@radix-ui/react-slider": "^1.3.2",
+    "@radix-ui/react-slot": "^1.2.0",
+    "@radix-ui/react-switch": "^1.2.2",
+    "@radix-ui/react-tabs": "^1.1.9",
+    "@radix-ui/react-toast": "^1.2.11",
+    "@radix-ui/react-toggle": "^1.1.6",
+    "@radix-ui/react-toggle-group": "^1.1.7",
+    "@radix-ui/react-tooltip": "^1.2.4",
+    "axios": "^1.8.4",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "cra-template": "1.2.0",
+    "date-fns": "^4.1.0",
+    "embla-carousel-react": "^8.6.0",
+    "input-otp": "^1.4.2",
+    "lucide-react": "^0.507.0",
+    "next-themes": "^0.4.6",
+    "react": "^19.0.0",
+    "react-day-picker": "8.10.1",
+    "react-dom": "^19.0.0",
+    "react-hook-form": "^7.56.2",
+    "react-resizable-panels": "^3.0.1",
+    "react-router-dom": "^7.5.1",
+    "react-scripts": "5.0.1",
+    "sonner": "^2.0.3",
+    "tailwind-merge": "^3.2.0",
+    "tailwindcss-animate": "^1.0.7",
+    "vaul": "^1.1.2",
+    "zod": "^3.24.4"
+  },
+  "scripts": {
+    "start": "craco start",
+    "build": "craco build",
+    "test": "craco test"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "devDependencies": {
+    "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
+    "@craco/craco": "^7.1.0",
+    "@eslint/js": "9.23.0",
+    "autoprefixer": "^10.4.20",
+    "eslint": "9.23.0",
+    "eslint-plugin-import": "2.31.0",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react": "7.37.4",
+    "globals": "15.15.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17"
+  },
+  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
+}
+
+================================================================================
+                              انتهى الملف
+================================================================================
