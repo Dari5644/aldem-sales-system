@@ -9,7 +9,7 @@ const API = `${BACKEND_URL}/api`;
 function App() {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem("token"));
-  const [view, setView] = useState("codes"); // codes, support, addCode
+  const [view, setView] = useState("codes"); // codes, support, addCode, admin
   const [showAuth, setShowAuth] = useState(false);
   const [isLogin, setIsLogin] = useState(true);
   
