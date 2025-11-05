@@ -52,6 +52,11 @@ class User(BaseModel):
     is_owner: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
+class UserUpdate(BaseModel):
+    email: Optional[str] = None
+    name: Optional[str] = None
+    password: Optional[str] = None
+
 class Message(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     sender_id: str
@@ -84,6 +89,7 @@ class Code(BaseModel):
     language: str  # Python, JavaScript, HTML, CSS, Java, SQL
     added_by: str  # user_id
     added_by_name: str
+    added_by_email: str = ""
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class CodeCreate(BaseModel):
@@ -193,6 +199,7 @@ async def startup_event():
                 "language": code_data["language"],
                 "added_by": "system",
                 "added_by_name": "النظام",
+                "added_by_email": "system@dari-code.com",
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
             await db.codes.insert_one(code_obj)
@@ -261,6 +268,10 @@ async def get_codes(language: Optional[str] = None, search: Optional[str] = None
         ]
     
     codes = await db.codes.find(query, {"_id": 0}).to_list(1000)
+    # Hide email for regular users
+    for code in codes:
+        if "added_by_email" in code:
+            del code["added_by_email"]
     return codes
 
 @api_router.post("/codes")
@@ -273,10 +284,13 @@ async def create_code(code_data: CodeCreate, current_user: dict = Depends(get_cu
         "language": code_data.language,
         "added_by": current_user["id"],
         "added_by_name": current_user["name"],
+        "added_by_email": current_user["email"],
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     
     await db.codes.insert_one(code_dict)
+    # Remove email before returning
+    del code_dict["added_by_email"]
     return code_dict
 
 # Support/Tickets Routes
@@ -293,29 +307,33 @@ async def get_tickets(current_user: dict = Depends(get_current_user)):
 
 @api_router.post("/tickets")
 async def create_ticket(ticket_data: TicketCreate, current_user: dict = Depends(get_current_user)):
-    first_message = Message(
-        sender_id=current_user["id"],
-        sender_name=current_user["name"],
-        message=ticket_data.message
-    )
-    
-    ticket_dict = {
-        "id": str(uuid.uuid4()),
-        "user_id": current_user["id"],
-        "user_name": current_user["name"],
-        "user_email": current_user["email"],
-        "subject": ticket_data.subject,
-        "messages": [first_message.model_dump()],
-        "status": "open",
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    
-    # Serialize datetime in messages
-    for msg in ticket_dict["messages"]:
-        msg["timestamp"] = msg["timestamp"].isoformat()
-    
-    await db.tickets.insert_one(ticket_dict)
-    return ticket_dict
+    try:
+        first_message = Message(
+            sender_id=current_user["id"],
+            sender_name=current_user["name"],
+            message=ticket_data.message
+        )
+        
+        ticket_dict = {
+            "id": str(uuid.uuid4()),
+            "user_id": current_user["id"],
+            "user_name": current_user["name"],
+            "user_email": current_user["email"],
+            "subject": ticket_data.subject,
+            "messages": [first_message.model_dump()],
+            "status": "open",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        
+        # Serialize datetime in messages
+        for msg in ticket_dict["messages"]:
+            msg["timestamp"] = msg["timestamp"].isoformat()
+        
+        await db.tickets.insert_one(ticket_dict)
+        return ticket_dict
+    except Exception as e:
+        logger.error(f"Error creating ticket: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"خطأ في إنشاء التذكرة: {str(e)}")
 
 @api_router.post("/tickets/{ticket_id}/message")
 async def add_message(ticket_id: str, message_data: MessageCreate, current_user: dict = Depends(get_current_user)):
@@ -374,6 +392,83 @@ async def close_ticket(ticket_id: str, current_user: dict = Depends(get_current_
     )
     
     return {"success": True, "message": "تم إغلاق التذكرة"}
+
+# Admin Routes
+@api_router.get("/admin/users")
+async def get_all_users(current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    users = await db.users.find({}, {"_id": 0, "password": 0}).to_list(1000)
+    return users
+
+@api_router.delete("/admin/users/{user_id}")
+async def delete_user(user_id: str, current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    # Don't allow deleting yourself
+    if user_id == current_user["id"]:
+        raise HTTPException(status_code=400, detail="لا يمكنك حذف حسابك الخاص")
+    
+    result = await db.users.delete_one({"id": user_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    
+    # Delete user's codes and tickets
+    await db.codes.delete_many({"added_by": user_id})
+    await db.tickets.delete_many({"user_id": user_id})
+    
+    return {"success": True, "message": "تم حذف المستخدم بنجاح"}
+
+@api_router.get("/admin/codes")
+async def get_all_codes_admin(current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    # Return all codes with email for admin
+    codes = await db.codes.find({}, {"_id": 0}).to_list(1000)
+    return codes
+
+@api_router.delete("/admin/codes/{code_id}")
+async def delete_code(code_id: str, current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    result = await db.codes.delete_one({"id": code_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="الكود غير موجود")
+    
+    return {"success": True, "message": "تم حذف الكود بنجاح"}
+
+@api_router.put("/admin/profile")
+async def update_admin_profile(profile_data: UserUpdate, current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    
+    update_data = {}
+    if profile_data.email:
+        # Check if email already exists
+        existing = await db.users.find_one({"email": profile_data.email, "id": {"$ne": current_user["id"]}})
+        if existing:
+            raise HTTPException(status_code=400, detail="البريد الإلكتروني مستخدم بالفعل")
+        update_data["email"] = profile_data.email
+    
+    if profile_data.name:
+        update_data["name"] = profile_data.name
+    
+    if profile_data.password:
+        update_data["password"] = get_password_hash(profile_data.password)
+    
+    if update_data:
+        await db.users.update_one(
+            {"id": current_user["id"]},
+            {"$set": update_data}
+        )
+    
+    # Return updated user
+    updated_user = await db.users.find_one({"id": current_user["id"]}, {"_id": 0, "password": 0})
+    return updated_user
 
 app.include_router(api_router)
 
