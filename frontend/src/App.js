@@ -410,7 +410,7 @@ function App() {
                   <div className="flex gap-2">
                     <button
                       onClick={() => setExpandedCode(expandedCode === code.id ? null : code.id)}
-                      className="flex-1 bg-gradient-to-r from-blue-500 to-cyan-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all"
+                      className="flex-1 bg-gradient-to-r from-indigo-500 to-blue-500 text-white px-4 py-2 rounded-lg hover:shadow-lg transition-all"
                     >
                       {expandedCode === code.id ? "إخفاء" : "عرض الكود"}
                     </button>
