@@ -337,6 +337,18 @@ function App() {
             >
               إضافة كود
             </button>
+            {user.is_owner && (
+              <button
+                onClick={() => setView("admin")}
+                className={`px-6 py-3 font-semibold transition-all ${
+                  view === "admin"
+                    ? "border-b-4 border-purple-600 text-purple-600"
+                    : "text-gray-600 hover:text-purple-600"
+                }`}
+              >
+                ⚙️ لوحة الأدمن
+              </button>
+            )}
           </div>
         </div>
       </nav>
