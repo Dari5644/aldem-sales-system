@@ -257,7 +257,7 @@ function App() {
                 />
                 <button
                   type="submit"
-                  className="w-full bg-gradient-to-r from-purple-600 to-blue-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg transition-all"
+                  className="w-full bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white py-3 rounded-lg font-semibold hover:shadow-xl transition-all"
                 >
                   {isLogin ? "دخول" : "إنشاء حساب"}
                 </button>
