@@ -198,7 +198,7 @@ function App() {
             <div className="text-center">
               <button
                 onClick={() => setShowAuth(true)}
-                className="bg-gradient-to-r from-purple-600 to-blue-600 text-white px-8 py-3 rounded-lg text-lg font-semibold hover:shadow-lg transition-all transform hover:scale-105"
+                className="bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white px-8 py-3 rounded-lg text-lg font-semibold hover:shadow-xl transition-all transform hover:scale-105"
               >
                 تسجيل الدخول / إنشاء حساب
               </button>
