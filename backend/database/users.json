@@ -1,0 +1,10 @@
+[
+  {
+    "id": "63524085-2e28-4dde-830b-5f6bb698ed8c",
+    "email": "majddary965@gmail.com",
+    "name": "Admin",
+    "password": "$2b$12$L/itpF2I2fyaPi/fAXc2VumJGrVZseNwALN1OcThu7wZ3pG7J71lK",
+    "is_owner": true,
+    "created_at": "2025-11-05T19:21:34.486680+00:00"
+  }
+]
