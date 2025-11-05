@@ -276,9 +276,14 @@ function App() {
     );
   }
 
+  // Admin Panel
+  if (user && user.is_owner && view === "admin") {
+    return <AdminPanel user={user} onLogout={logout} />;
+  }
+
   // Logged in
   return (
-    <div className="min-h-screen bg-gradient-to-br from-purple-50 via-blue-50 to-pink-50">
+    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-purple-50 to-pink-50">
       {/* Header */}
       <header className="bg-white shadow-md">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
