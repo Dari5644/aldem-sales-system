@@ -210,7 +210,7 @@ function App() {
                   onClick={() => setIsLogin(true)}
                   className={`flex-1 py-2 rounded-lg font-semibold transition-all ${
                     isLogin
-                      ? "bg-gradient-to-r from-purple-600 to-blue-600 text-white"
+                      ? "bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white"
                       : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                   }`}
                 >
