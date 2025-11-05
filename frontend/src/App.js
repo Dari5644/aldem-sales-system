@@ -395,7 +395,7 @@ function App() {
                 <div key={code.id} className="bg-white rounded-xl shadow-md p-6 hover:shadow-xl transition-all">
                   <div className="flex items-start justify-between mb-3">
                     <h3 className="text-xl font-bold text-gray-800">{code.name}</h3>
-                    <span className="bg-gradient-to-r from-purple-500 to-blue-500 text-white px-3 py-1 rounded-full text-sm font-semibold">
+                    <span className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 text-white px-3 py-1 rounded-full text-sm font-semibold">
                       {code.language}
                     </span>
                   </div>
